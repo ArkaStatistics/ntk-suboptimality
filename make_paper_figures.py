@@ -8,9 +8,11 @@ Writes into ``figures/``:
     figure_0_sawtooth.pdf          Telgarsky sawtooth g_L for L = 1, 2, 3   (analytic)
     figure_2_eigenvalue_decay.pdf  NTK eigenvalue decay on S^1  (from E2 results)
     figure_3_no_gap.pdf            Bandlimited targets, ERM vs NTK  (from E3 results)
-    figure_4_parity.pdf            Sparse parity, ERM vs NTK  (from E4 results)
+    figure_4_parity.pdf            Sparse parity: NTK/Gaussian/Laplace KRR vs ERM  (E4)
+    figure_5_scaling.pdf           Parity gap as a scaling law, d,k sweep  (E4)
+    figure_6_control.pdf           Continuous smooth-vs-compositional control  (E3c)
 
-Figures 2-4 are reproduced from the CSVs in ``results/`` (no re-training needed);
+Figures 2-6 are reproduced from the CSVs in ``results/`` (no re-training needed);
 figure 0 is computed directly from the analytic construction in ``src/sawtooth.py``.
 To re-run the underlying experiments instead, see the ``run_*.py`` scripts in each
 ``eN_*`` directory and the README.
@@ -125,29 +127,37 @@ def figure_3_no_gap():
 
 
 def figure_4_parity(d=30, k=4):
-    """Sparse parity: 2-layer ReLU ERM beats NTK by orders of magnitude."""
+    """Sparse parity: NTK, Gaussian, Laplace KRR all stall; 2-layer ReLU ERM learns it.
+
+    Kernel baselines (NTK/Gaussian/Laplace) come from e4_kernels_d30_k4.csv if present
+    (see e4_parity/kernels_baseline.py); ERM comes from the parity sweep CSV.
+    """
     df = pd.read_csv(f"{RESULTS_DIR}/e4_results_parity_d30d50_k3k4.csv")
-    sub = df[(df["d"] == d) & (df["k"] == k)]
-    agg = sub.groupby(["method", "n"])["test_error"].agg(["median", "min", "max"]).reset_index()
+    erm = df[(df["d"] == d) & (df["k"] == k) & (df["method"] == "erm")]
     fig, ax = plt.subplots(figsize=(7.5, 4.5), dpi=120)
-    for method, color, marker, label in [
-        ("ntk", "tab:red", "o", "NTK kernel ridge regression"),
-        ("erm", "tab:blue", "s", "2-layer ReLU ERM (Adam)"),
-    ]:
-        m = agg[agg["method"] == method].sort_values("n")
-        if len(m) == 0:
-            continue
-        ax.errorbar(m["n"], m["median"],
-                    yerr=[m["median"] - m["min"], m["max"] - m["median"]],
-                    color=color, marker=marker, lw=2, markersize=9, capsize=3, label=label)
+    ker_path = f"{RESULTS_DIR}/e4_kernels_d30_k4.csv"
+    if os.path.exists(ker_path):
+        ker = pd.read_csv(ker_path)
+        for col, color, marker, label in [
+            ("ntk", "tab:red", "o", "NTK KRR"),
+            ("gaussian", "tab:orange", "^", "Gaussian KRR"),
+            ("laplace", "tab:green", "v", "Laplace KRR"),
+        ]:
+            m = ker.groupby("n")[col].median()
+            ax.plot(m.index, m.values, color=color, marker=marker, lw=2, markersize=8, label=label)
+    else:
+        agg = df[(df["d"] == d) & (df["k"] == k) & (df["method"] == "ntk")].groupby("n")["test_error"].median()
+        ax.plot(agg.index, agg.values, color="tab:red", marker="o", lw=2, markersize=8, label="NTK KRR")
+    e = erm.groupby("n")["test_error"].median()
+    ax.plot(e.index, e.values, color="tab:blue", marker="s", lw=2, markersize=9, label="2-layer ReLU ERM (Adam)")
     ax.set_xscale("log")
     ax.set_yscale("log")
     ax.set_xlabel(r"Sample size $n$", fontsize=12)
     ax.set_ylabel(r"Test $L^2$ error", fontsize=12)
     ax.set_title(rf"Sparse parity $f^\star(x)=\prod_{{i=1}}^{{{k}}} x_i$, $d={d}$", fontsize=12)
-    ax.legend(loc="lower left", fontsize=10)
+    ax.legend(loc="center left", fontsize=9)
     ax.grid(True, which="both", alpha=0.3)
-    ax.set_ylim(bottom=1e-6)
+    ax.set_ylim(bottom=1e-7)
     fig.tight_layout()
     out = f"{FIGURES_DIR}/figure_4_parity.pdf"
     fig.savefig(out)
@@ -155,10 +165,101 @@ def figure_4_parity(d=30, k=4):
     print(f"  saved {out}")
 
 
+def figure_5_scaling():
+    """Parity gap as a scaling law (from results/e4_scaling_sweep.csv).
+
+    (a) ERM MSE vs n at d=30 for k=2..5 (transition marches right with k) with the
+    best kernel (dashed) pinned at baseline; (b) ERM transition size n* vs k per d.
+    """
+    path = f"{RESULTS_DIR}/e4_scaling_sweep.csv"
+    if not os.path.exists(path):
+        print(f"  skip figure_5 (missing {path})")
+        return
+    df = pd.read_csv(path)
+    df["kbest"] = df[["ntk", "gaussian", "laplace"]].min(axis=1)
+    ds = sorted(df["d"].unique()); ks = sorted(df["k"].unique())
+    fig, (axA, axB) = plt.subplots(1, 2, figsize=(9.2, 4.0))
+    sub = df[df["d"] == 30]
+    for k, c in zip(ks, plt.cm.viridis(np.linspace(0.05, 0.9, len(ks)))):
+        g = sub[sub["k"] == k]
+        erm = g.groupby("n")["erm"].median()
+        axA.plot(erm.index, erm.values, "-o", color=c, markersize=4, lw=1.8, label=f"$k={k}$")
+        ker = g.groupby("n")["kbest"].median().dropna()
+        axA.plot(ker.index, ker.values, "--x", color=c, markersize=5, lw=1.0, alpha=0.7)
+    axA.axhline(0.5, color="gray", ls=":", lw=1)
+    axA.set_xscale("log"); axA.set_yscale("log")
+    axA.set_xlabel(r"Sample size $n$"); axA.set_ylabel(r"Test $L^2$ error (MSE)")
+    axA.set_title(r"$d=30$: ERM (solid) vs best kernel (dashed)")
+    axA.grid(True, which="both", alpha=0.3)
+    axA.legend(title="parity order", ncol=2, loc="lower left")
+    NMAX = int(df["n"].max())
+    for d, c in zip(ds, plt.cm.plasma(np.linspace(0.1, 0.8, len(ds)))):
+        g = df[df["d"] == d]; erm_star = []
+        for k in ks:
+            em = g[g["k"] == k].groupby("n")["erm"].median()
+            et = em.index[em < 0.5]
+            erm_star.append(int(et.min()) if len(et) else np.nan)
+        axB.plot(ks, erm_star, "-o", color=c, lw=1.8, markersize=6, label=f"$d={d}$")
+    axB.axvspan(3.5, ks[-1] + 0.3, color="gray", alpha=0.10)
+    axB.text(4.4, 340, "kernels:\nno transition\n(MSE$\\approx$1)", ha="center", va="center",
+             fontsize=8, color="dimgray")
+    axB.set_yscale("log"); axB.set_xticks(ks)
+    axB.set_xlabel(r"Parity order $k$"); axB.set_ylabel(r"ERM transition size $n^\star$ (MSE $<0.5$)")
+    axB.set_title(r"ERM sample complexity grows with $(d,k)$")
+    axB.grid(True, which="both", alpha=0.3); axB.legend(loc="upper left")
+    fig.tight_layout()
+    out = f"{FIGURES_DIR}/figure_5_scaling.pdf"
+    fig.savefig(out); plt.close(fig)
+    print(f"  saved {out}")
+
+
+def figure_6_control():
+    """Continuous smooth-vs-compositional control pair (from
+    results/e3c_continuous_control_v2.csv): kernels track ERM on the smooth additive
+    target but stall at baseline on the compositional product of the same sparsity."""
+    path = f"{RESULTS_DIR}/e3c_continuous_control_v2.csv"
+    if not os.path.exists(path):
+        print(f"  skip figure_6 (missing {path})")
+        return
+    df = pd.read_csv(path)
+    d = int(df["d"].iloc[0]); K = int(df["k"].max())
+    series = [("ntk", "tab:red", "o", "NTK KRR"),
+              ("gaussian", "tab:orange", "^", "Gaussian KRR"),
+              ("laplace", "tab:green", "v", "Laplace KRR"),
+              ("erm", "tab:blue", "s", "2-layer ReLU (Adam)")]
+    fig, axes = plt.subplots(2, 1, figsize=(4.3, 5.4), sharex=True)
+    panels = [("smooth", rf"Smooth additive  $\sum_{{j\leq {K}}}\cos(\omega x_j)$"),
+              ("comp", rf"Compositional  $\prod_{{j\leq {K}}}\tanh(\alpha x_j)$")]
+    for ax, (kind, title) in zip(axes, panels):
+        g = df[(df["kind"] == kind) & (df["k"] == K)].sort_values("n")
+        for col, color, marker, label in series:
+            y = g[col].values; sd = g[col + "_sd"].values; m = ~np.isnan(y)
+            ax.errorbar(g["n"].values[m], y[m], yerr=sd[m], color=color, marker=marker,
+                        lw=1.8, markersize=6, capsize=2, label=label)
+        ax.axhline(1.0, color="gray", ls=":", lw=1)
+        ax.set_xscale("log"); ax.set_yscale("log"); ax.set_xlim(400, 26000)
+        ax.set_ylabel(r"Test $L^2$ (MSE)"); ax.set_title(title, fontsize=10.5)
+        ax.grid(True, which="both", alpha=0.3)
+    axes[1].set_xlabel(r"Sample size $n$")
+    axes[0].legend(loc="lower left", fontsize=8)
+    fig.tight_layout()
+    out = f"{FIGURES_DIR}/figure_6_control.pdf"
+    fig.savefig(out); plt.close(fig)
+    print(f"  saved {out}  (d={d}, k={K})")
+
+
 if __name__ == "__main__":
     print("Regenerating paper figures into figures/ ...")
     figure_0_sawtooth()
     figure_2_eigenvalue_decay()
-    figure_3_no_gap()
-    figure_4_parity()
+    figure_5_scaling()
+    # Figures 3, 4 and 6 in the exact style used in the paper (same CSVs as the
+    # figure_3/4/6 functions above, which give a quick alternative layout).
+    import runpy, sys
+    for script in ("e3_bandlimited/make_fig_e3.py", "e4_parity/make_fig_parity_kernels.py",
+                   "e4_parity/make_fig_control.py"):
+        sys.argv = [script]
+        plt.close("all"); mpl.rcdefaults()   # each script sets its own style
+        runpy.run_path(script, run_name="__main__")
+        print(f"  ran {script}")
     print("Done.")

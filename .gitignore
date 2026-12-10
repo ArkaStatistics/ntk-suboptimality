@@ -16,3 +16,9 @@ venv/
 
 # Generated figures (regenerate with make_paper_figures.py)
 figures/*.pdf
+
+# MNIST raw files for E9 (download separately)
+supplement_experiments/data/
+
+# PNG previews written alongside figure PDFs
+figures/*.png

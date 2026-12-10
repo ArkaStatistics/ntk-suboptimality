@@ -98,8 +98,12 @@ def rbv_norm_of_g_L(L: int) -> float:
 
 
 def dominant_frequency(L: int) -> int:
-    """Dominant Fourier frequency of tilde g_L on S^1: 2^{L-1}."""
-    return 2 ** (L - 1)
+    """Dominant Fourier frequency of tilde g_L on S^1: 2^L.
+
+    g_L has 2^{L-1} peaks on [0,1]; even reflection onto S^1 (theta = pi z)
+    doubles this, so the dominant angular frequency on the circle is 2^L.
+    """
+    return 2 ** L
 
 
 def expected_dominant_coefficient() -> float:
